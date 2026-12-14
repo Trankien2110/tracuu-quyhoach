@@ -62,7 +62,7 @@ button{cursor:pointer}
     <div class="t"><b>Tra cứu quy hoạch</b><small id="brandSub">Nhiều lớp quy hoạch</small></div>
   </div>
   <div class="sbox" id="sbox">
-    <input id="q" type="search" inputmode="search" autocomplete="off" placeholder="Tìm tọa độ, địa danh, loại đất, địa chỉ" aria-label="Tìm kiếm">
+    <input id="q" type="search" inputmode="search" autocomplete="off" placeholder="Tọa độ VN-2000 (X Y), địa danh, loại đất" aria-label="Tìm kiếm">
     <button class="clr" id="qclr" aria-label="Xóa tìm kiếm">✕</button>
     <div id="qres" class="card" role="listbox"></div>
   </div>
@@ -99,7 +99,7 @@ button{cursor:pointer}
 @media (max-width:640px){#status .hm{display:none}#op input{width:80px}#op select{max-width:110px}}
 </style>
 <div id="op" class="card"><select id="opSel" aria-label="Lớp đang chỉnh độ đậm"></select><input id="opR" type="range" min="0" max="100" value="80" aria-label="Độ đậm lớp"><b id="opV">80%</b></div>
-<div id="status"><span class="hm">Vĩ độ, kinh độ <b id="sLL">—</b></span><span>VN-2000 <b id="sVN">—</b></span><span class="hm">Mức zoom <b id="sZ">—</b></span><span class="sp"></span></div>
+<div id="status"><span>VN-2000 <b id="sVN">—</b></span><span class="hm">Vĩ độ, kinh độ <b id="sLL">—</b></span><span class="hm">Mức zoom <b id="sZ">—</b></span><span class="sp"></span></div>
 
 <style>
 #panel{position:fixed;z-index:20;top:10px;right:10px;bottom:38px;width:min(390px,calc(100vw - 20px));display:flex;flex-direction:column;transform:translateX(calc(100% + 20px));transition:transform .22s ease;overflow:hidden}
@@ -171,7 +171,7 @@ button{cursor:pointer}
     <input type="file" id="fileSh" accept=".kmz,.kml,.geojson,.json" hidden>
     <p class="note">File KMZ lớn (bản vẽ cả thành phố) nên dựng thành lớp cắt ô như các lớp trên: gửi file cho Claude, hoặc chạy <code>tools/them_lop.sh</code> trong gói tự đăng.</p>
     <h3>Cách tra cứu</h3>
-    <p class="note">Bấm vào bản đồ để xem loại đất, lớp CAD, diện tích ô và tọa độ điểm ở mọi lớp đang bật. Tọa độ VN-2000 tính theo kinh tuyến trục 105°00', múi 3°, k₀ = 0,9999. Tên loại đất đọc từ tên lớp CAD, luôn kèm tên lớp gốc để đối chiếu. Kết quả chỉ để tham khảo, không thay thế hồ sơ quy hoạch được duyệt.</p>
+    <p class="note">Bấm vào bản đồ để xem loại đất, lớp CAD, diện tích ô và tọa độ điểm ở mọi lớp đang bật. Tọa độ VN-2000 tính theo kinh tuyến trục 105°00', múi 3°, k₀ = 0,9999. Ô tìm kiếm nhận tọa độ VN-2000 (X Y, thứ tự nào cũng được) hoặc bảng tọa độ mốc ranh dán từ Excel/CAD (mỗi dòng một điểm) để vẽ ranh, tính diện tích và tra cứu. Tên loại đất đọc từ tên lớp CAD, luôn kèm tên lớp gốc để đối chiếu. Kết quả chỉ để tham khảo, không thay thế hồ sơ quy hoạch được duyệt.</p>
   </div>
   <div class="scroll" id="tabLeg" hidden></div>
 </aside>
@@ -669,7 +669,7 @@ function lookup(lngLat, point) {
   showInfo(lngLat, hits, usr);
 }
 function showInfo(ll, hits, usr, pick) {
-  const el = $('#info'), { lat, lng } = ll, v = vnTxt(lat, lng);
+  const el = $('#info'), { lat, lng } = ll, v = ll.vn ? { X: nf(ll.vn.N, 3), Y: nf(ll.vn.E, 3) } : vnTxt(lat, lng);
   const main = pick || hits.find(h => h.x && h.x.k === 'dat') || hits.find(h => h.x && h.x.k !== 'kh' && h.f.properties.a > 0) || hits[0];
   let h = '<button class="x" id="iX" aria-label="Đóng">×</button>';
   if (main) {
@@ -870,41 +870,93 @@ function setPin(c, col = '#ff1f5a') {
 }
 
 /* ================= Tìm kiếm ================= */
-function parseCoord(q) {
-  let s = q.replace(/[xXyYeEnN]\s*[=:]/g, ' ').replace(/(\d),(\d+\.\d)/g, '$1 $2').replace(/,\s+/g, ' ').replace(/[;()°]/g, ' ');
+/* Tọa độ nhập: ưu tiên VN-2000 (X = Bắc, Y = Đông; KTT 105°00', múi 3°). Một điểm hoặc danh sách nhiều điểm (bảng tọa độ mốc ranh). */
+function numTok(t, big) {
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t) && (big || /,/.test(t) || (t.match(/\./g) || []).length > 1)) return +t.replace(/\./g, '').replace(',', '.');
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t) && big) return +t.replace(/,/g, '');
+  return +t.replace(',', '.');
+}
+function lineNums(line) {
+  // gắn nhãn X/Y nếu có; bỏ chữ, số hiệu điểm (M1, 1, 2…)
+  let s = ' ' + line.replace(/(\d),(\d+\.\d)/g, '$1 $2').replace(/,\s+/g, ' ').replace(/[;()°|]/g, ' ').replace(/\t/g, ' ') + ' ';
+  const lab = {}; s = s.replace(/(^|[^a-zA-Z])([xXyYeEnN])\s*(\(m\))?\s*[=:]?\s*(-?\d[\d.,]*)/g, (m, a, k, u, v) => { const K = k.toUpperCase(); if (lab[K] === undefined) lab[K] = v; return a + ' '; });
   const raw = s.split(/\s+/).filter(t => /^-?\d[\d.,]*$/.test(t));
-  if (raw.length !== 2) return null;
-  const big = raw.some(t => t.replace(/[.,]/g, '').length >= 6 && !/^\d{1,3}\.\d+$/.test(t));
-  const num = t => {
-    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t) && (big || /,/.test(t) || (t.match(/\./g) || []).length > 1)) return +t.replace(/\./g, '').replace(',', '.');
-    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t) && big) return +t.replace(/,/g, '');
-    return +t.replace(',', '.');
-  };
-  let [p, r] = raw.map(num); if (!isFinite(p) || !isFinite(r)) return null;
-  if (Math.abs(p) < 200 && Math.abs(r) < 200) {
-    if (p > 100 && r < 30) [p, r] = [r, p];
-    if (p > 6 && p < 25 && r > 100 && r < 112) return { lat: p, lng: r, kind: 'WGS84' };
-    return null;
+  const all = [...raw, ...Object.values(lab)], big = all.some(t => t.replace(/[.,]/g, '').length >= 6 && !/^\d{1,3}\.\d+$/.test(t));
+  const L = {}; for (const k in lab) L[k] = numTok(lab[k], big);
+  return { nums: raw.map(t => numTok(t, big)).filter(isFinite), lab: L };
+}
+function vnPair(a, b) { const N = Math.max(a, b), E = Math.min(a, b); return N > 1.9e6 && N < 2.7e6 && E > 2e5 && E < 8e5 ? { N, E } : null; }
+function mkPt(N, E) { const [lat, lng] = Geo.toWGS(E, N); return { lat, lng, N, E, kind: 'VN-2000' }; }
+function parseOne(line) {
+  const { nums, lab } = lineNums(line);
+  const X = lab.X ?? lab.N, Y = lab.Y ?? lab.E;
+  if (X !== undefined && Y !== undefined) { const v = vnPair(X, Y); if (v) return mkPt(v.N, v.E); }
+  const big = nums.filter(v => Math.abs(v) >= 1e5);
+  if (big.length === 2) { const v = vnPair(big[0], big[1]); return v ? mkPt(v.N, v.E) : null; }
+  if (big.length > 2) return null;
+  if (nums.length === 2 && Math.abs(nums[0]) < 200 && Math.abs(nums[1]) < 200) {
+    let [p, r] = nums; if (p > 100 && r < 30) [p, r] = [r, p];
+    if (p > 6 && p < 25 && r > 100 && r < 112) { const [E, N] = Geo.toVN(p, r); return { lat: p, lng: r, N, E, kind: 'WGS84' }; }
   }
-  let N = Math.max(p, r), E = Math.min(p, r);
-  if (N > 1.9e6 && N < 2.7e6 && E > 2e5 && E < 8e5) { const [lat, lng] = Geo.toWGS(E, N); return { lat, lng, kind: 'VN-2000', N, E }; }
   return null;
 }
+function parseCoord(q) {
+  const lines = q.split(/\r?\n|\s\/\s/).map(x => x.trim()).filter(Boolean);
+  if (lines.length > 1) {   // bảng tọa độ: mỗi dòng một điểm
+    const P = lines.map(parseOne).filter(Boolean);
+    if (P.length >= 3 && P.every(x => x.kind === 'VN-2000')) return { list: P };
+    if (P.length === 1) return P[0];
+  }
+  const one = parseOne(q); if (one) return one;
+  // một dòng chứa nhiều cặp X Y liền nhau
+  const { nums } = lineNums(q), big = nums.filter(v => Math.abs(v) >= 1e5);
+  if (big.length >= 6 && big.length % 2 === 0) {
+    const P = []; for (let k = 0; k < big.length; k += 2) { const v = vnPair(big[k], big[k + 1]); if (!v) return null; P.push(mkPt(v.N, v.E)); }
+    return { list: P };
+  }
+  return null;
+}
+function polyInfo(P) {
+  let ar = 0, per = 0, cx = 0, cy = 0;
+  for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], c = a.E * b.N - b.E * a.N; ar += c; cx += (a.E + b.E) * c; cy += (a.N + b.N) * c; per += Math.hypot(b.E - a.E, b.N - a.N); }
+  ar /= 2; const ce = ar ? [cx / (6 * ar), cy / (6 * ar)] : [P[0].E, P[0].N];
+  const [lat, lng] = Geo.toWGS(ce[0], ce[1]); return { area: Math.abs(ar), per, lat, lng, N: ce[1], E: ce[0] };
+}
+function showPoly(P) {
+  const ring = [...P.map(x => [x.lng, x.lat]), [P[0].lng, P[0].lat]];
+  const d = { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: {} }, ...P.map((x, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lng, x.lat] }, properties: { n: String(i + 1) } }))] };
+  if (!map.getSource('qpoly')) {
+    map.addSource('qpoly', { type: 'geojson', data: d });
+    map.addLayer({ id: 'qpoly-f', type: 'fill', source: 'qpoly', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#ff1f5a', 'fill-opacity': 0.12 } });
+    map.addLayer({ id: 'qpoly-l', type: 'line', source: 'qpoly', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': '#ff1f5a', 'line-width': 2.5 } });
+    map.addLayer({ id: 'qpoly-p', type: 'circle', source: 'qpoly', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 4.5, 'circle-color': '#fff', 'circle-stroke-color': '#ff1f5a', 'circle-stroke-width': 2 } });
+  } else map.getSource('qpoly').setData(d);
+}
+function clearPoly() { if (map.getSource('qpoly')) map.getSource('qpoly').setData({ type: 'FeatureCollection', features: [] }); }
 
 let photonT = 0, photonSeq = 0;
 function initSearch() {
   const q = $('#q'), res = $('#qres'), box = $('#sbox');
   const render = (items, online) => {
     let h = '';
-    if (items.coord) h += `<div class="h">Tọa độ</div><button data-k="c"><b>${items.coord.kind === 'VN-2000' ? 'X = ' + nf(items.coord.N, 3) + ' · Y = ' + nf(items.coord.E, 3) : items.coord.lat.toFixed(6) + ', ' + items.coord.lng.toFixed(6)}</b><small>Đi tới điểm ${items.coord.kind} và tra cứu ô đất</small></button>`;
+    const C = items.coord;
+    if (C && C.list) { const g = polyInfo(C.list); h += `<div class="h">Tọa độ VN-2000 · ${C.list.length} điểm</div><button data-k="p"><b>Vẽ ranh ${C.list.length} điểm · ${fmtArea(g.area)}</b><small>Chu vi ${fmtLen(g.per)} · điểm đầu X = ${nf(C.list[0].N, 3)}, Y = ${nf(C.list[0].E, 3)} · tra cứu tại tâm ranh</small></button>`; }
+    else if (C) h += `<div class="h">Tọa độ VN-2000</div><button data-k="c"><b>X = ${nf(C.N, 3)} · Y = ${nf(C.E, 3)}</b><small>${C.kind === 'WGS84' ? 'Đổi từ WGS84 ' + C.lat.toFixed(6) + ', ' + C.lng.toFixed(6) + ' · ' : ''}Đi tới điểm và tra cứu ô đất</small></button>`;
     if (items.lab.length) h += '<div class="h">Chữ trên bản vẽ</div>' + items.lab.map((x, i) => `<button data-k="l" data-i="${i}">${esc(x.T.t)}<small>${esc(x.L.name)}</small></button>`).join('');
     if (items.lu.length) h += '<div class="h">Loại đất (chỉ hiện loại này)</div>' + items.lu.map((x, i) => `<button data-k="u" data-i="${i}">${esc(x.x.lu)}<small>${esc(x.L.name)}</small></button>`).join('');
     if (online && online.length) h += '<div class="h">Địa chỉ</div>' + online.map((o, i) => `<button data-k="o" data-i="${i}">${esc(o.t)}<small>${esc(o.s)}</small></button>`).join('');
-    if (!h) h = `<div class="h">${NET ? 'Không thấy kết quả trong các lớp đang bật' : 'Không thấy kết quả trong các lớp đang bật. Bản xem này không tìm được địa chỉ trực tuyến; nhập tọa độ như 21.0285, 105.8542 hoặc X = 2325000 Y = 585000.'}</div>`;
+    if (!h) h = `<div class="h">${NET ? 'Không thấy kết quả trong các lớp đang bật' : 'Không thấy kết quả trong các lớp đang bật. Bản xem này không tìm được địa chỉ trực tuyến; nhập tọa độ VN-2000 như X = 2325000 Y = 585000.'}</div>`;
     res.innerHTML = h; res.classList.add('on');
     $$('button', res).forEach(b => b.onclick = () => {
       const k = b.dataset.k, i = +b.dataset.i; res.classList.remove('on'); q.blur();
-      if (k === 'c') goTo([items.coord.lng, items.coord.lat], 17, true);
+      if (k === 'c') { clearPoly(); goTo([items.coord.lng, items.coord.lat], 17, true, items.coord.kind === 'VN-2000' ? { N: items.coord.N, E: items.coord.E } : null); }
+      else if (k === 'p') {
+        const P = items.coord.list, g = polyInfo(P); showPoly(P); setPin(null); $('#panel').classList.remove('on');
+        const lo = P.map(x => x.lng), la = P.map(x => x.lat);
+        map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: 80, maxZoom: 18, duration: 800 });
+        map.once('idle', () => lookup({ lng: g.lng, lat: g.lat, vn: { N: g.N, E: g.E } }));
+        toast('Ranh ' + P.length + ' điểm VN-2000: diện tích ' + fmtArea(g.area) + ', chu vi ' + fmtLen(g.per), 7000);
+      }
       else if (k === 'l') { const x = items.lab[i]; goTo([x.T.lon, x.T.lat], Math.max(x.T.z ? x.T.z + 1 : 15, 15), false); }
       else if (k === 'o') goTo(online[i].c, 17, true);
       else if (k === 'u') { const { L, x } = items.lu[i]; L.hid = new Set(L.meta.layers.filter(y => y.lu !== x.lu || y.k === 'kh').map(y => y.n)); applyLayer(L); saveLay(L); LEGSEL = L.id; openPanel('leg'); toast('Đang chỉ hiện: ' + x.lu + ' (' + L.name + '). Bấm “Hiện tất cả” trong chú giải để trở lại.', 5000); }
@@ -936,13 +988,15 @@ function initSearch() {
   q.addEventListener('input', run);
   q.addEventListener('focus', () => { if (q.value.trim()) run(); });
   q.addEventListener('keydown', e => { if (e.key === 'Enter') { const b = $('button', res); if (b) b.click(); } });
-  $('#qclr').onclick = () => { q.value = ''; box.classList.remove('has'); res.classList.remove('on'); setPin(null); q.focus(); };
+  $('#qclr').onclick = () => { q.value = ''; box.classList.remove('has'); res.classList.remove('on'); setPin(null); clearPoly(); q.focus(); };
+  // dán bảng tọa độ nhiều dòng: ô tìm kiếm một dòng sẽ gộp dòng, nên giữ lại xuống dòng
+  q.addEventListener('paste', e => { const t = (e.clipboardData || window.clipboardData)?.getData('text') || ''; if (/\n/.test(t.trim())) { e.preventDefault(); q.value = t.trim().split(/\r?\n/).join(' / '); run(); } });
   document.addEventListener('pointerdown', e => { if (!box.contains(e.target)) res.classList.remove('on'); });
 }
-function goTo(c, z, look) {
+function goTo(c, z, look, vn) {
   setPin(c); $('#panel').classList.remove('on');
   map.flyTo({ center: c, zoom: z, essential: true });
-  if (look) map.once('idle', () => lookup({ lng: c[0], lat: c[1] }));
+  if (look) map.once('idle', () => lookup(vn ? { lng: c[0], lat: c[1], vn } : { lng: c[0], lat: c[1] }));
 }
 
 /* ================= Đo khoảng cách, diện tích (trên mặt phẳng VN-2000) ================= */

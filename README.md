@@ -49,3 +49,4 @@ Lớp mới hiện trong nhóm “Lớp thêm”. Chạy lại cùng `ma_lop` đ
 - Tọa độ VN-2000: KTT 105°00', múi 3°, k₀ = 0,9999, 7 tham số QĐ 05/2007/QĐ-BTNMT, dấu góc xoay chọn khớp tọa độ bản vẽ CAD gốc.
 - Chú giải theo từng lớp: bảng chú giải bản vẽ (nếu có) và danh sách lớp CAD bật/tắt được, kèm tổng diện tích.
 - Tìm tọa độ, chữ trên bản vẽ, loại đất, địa chỉ; đo khoảng cách, diện tích trên mặt phẳng VN-2000.
+- Ô tìm kiếm ưu tiên tọa độ VN-2000: `2325123.45 585432.12`, `X = 2.325.123,45 Y = 585.432,12`, `Y: 585432,12 X: 2325123,45`… Dán bảng tọa độ mốc ranh (mỗi dòng một điểm, có thể kèm số hiệu điểm) để vẽ ranh, tính diện tích, chu vi và tra cứu tại tâm ranh. Tọa độ WGS84 (vĩ độ, kinh độ) vẫn nhận và được đổi sang VN-2000.
