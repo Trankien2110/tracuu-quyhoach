@@ -900,7 +900,49 @@ function parseOne(line) {
   }
   return null;
 }
+/* Tọa độ chép từ Google Maps: độ-phút-giây (N/E hoặc B/Đ), đường link, Plus Code */
+function pgLL(a, b) {
+  let [lat, lng] = a < b ? [a, b] : [b, a];
+  if (lat > 6 && lat < 25 && lng > 100 && lng < 112) { const [E, N] = Geo.toVN(lat, lng); return { lat, lng, N, E, kind: 'WGS84' }; }
+  return null;
+}
+function parseDMS(q) {
+  const re = /(\d{1,3}(?:[.,]\d+)?)\s*[°º˚]\s*(?:(\d{1,2}(?:[.,]\d+)?)\s*['′’`]\s*)?(?:(\d{1,2}(?:[.,]\d+)?)\s*(?:"|″|”|“|''))?/g, v = [];
+  let m; while ((m = re.exec(q))) { const f = x => x ? +x.replace(',', '.') : 0; v.push(f(m[1]) + f(m[2]) / 60 + f(m[3]) / 3600); }
+  return v.length === 2 ? pgLL(v[0], v[1]) : null;
+}
+function parseGUrl(q) {
+  if (!/google\.|goo\.gl|maps/i.test(q)) return null;
+  let u = q; try { u = decodeURIComponent(q); } catch (e) { }
+  const num = '(-?\\d{1,3}\\.\\d+)';
+  for (const r of [new RegExp('!3d' + num + '!4d' + num), new RegExp('[?&](?:q|query|ll|destination|center)=' + num + ',\\s*' + num), new RegExp('@' + num + ',' + num)]) {
+    const m = u.match(r); if (m) return pgLL(+m[1], +m[2]);
+  }
+  return parseDMS(u);
+}
+const OLC = '23456789CFGHJMPQRVWX';
+function olcDecode(code) {   // mã đầy đủ (8 ký tự trước dấu +) → tâm ô [lat, lng]
+  const c = code.replace('+', '').toUpperCase(); let lat = -90, lng = -180, pv = 20;
+  for (let i = 0; i < Math.min(10, c.length); i += 2) { lat += OLC.indexOf(c[i]) * pv; if (c[i + 1]) lng += OLC.indexOf(c[i + 1]) * pv; if (i < 8) pv /= 20; }
+  let la = pv, lo = pv;
+  for (let i = 10; i < c.length; i++) { la /= 5; lo /= 4; const d = OLC.indexOf(c[i]); lat += Math.floor(d / 4) * la; lng += (d % 4) * lo; }
+  return [lat + la / 2, lng + lo / 2];
+}
+function olcPrefix(lat, lng, n) { lat += 90; lng += 180; let pv = 20, s = ''; for (let i = 0; i < n; i += 2) { const a = Math.floor(lat / pv), b = Math.floor(lng / pv); s += OLC[a] + OLC[b]; lat -= a * pv; lng -= b * pv; pv /= 20; } return s; }
+function parsePlus(q) {
+  const m = q.match(/(?:^|[\s,(])([23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]{0,7})(?=$|[\s,)])/i); if (!m) return null;
+  let code = m[1].toUpperCase(); const sep = code.indexOf('+');
+  if (sep === 8) { const [lat, lng] = olcDecode(code); return pgLL(lat, lng); }
+  if (sep % 2) return null;
+  // mã rút gọn (như “2RHV+CQ Hà Nội”): tham chiếu tâm địa giới Hà Nội, ô ±0,5° phủ trọn thành phố
+  const rlat = 21.0, rlng = 105.65, pad = 8 - sep, res = Math.pow(20, 2 - pad / 2);
+  let [lat, lng] = olcDecode(olcPrefix(rlat, rlng, pad) + code);
+  if (lat - rlat > res / 2) lat -= res; else if (rlat - lat > res / 2) lat += res;
+  if (lng - rlng > res / 2) lng -= res; else if (rlng - lng > res / 2) lng += res;
+  return pgLL(lat, lng);
+}
 function parseCoord(q) {
+  const g = parseGUrl(q) || (/[°º˚]/.test(q) ? parseDMS(q) : null) || parsePlus(q); if (g) return g;
   const lines = q.split(/\r?\n|\s\/\s/).map(x => x.trim()).filter(Boolean);
   if (lines.length > 1) {   // bảng tọa độ: mỗi dòng một điểm
     const P = lines.map(parseOne).filter(Boolean);
@@ -941,7 +983,7 @@ function initSearch() {
     let h = '';
     const C = items.coord;
     if (C && C.list) { const g = polyInfo(C.list); h += `<div class="h">Tọa độ VN-2000 · ${C.list.length} điểm</div><button data-k="p"><b>Vẽ ranh ${C.list.length} điểm · ${fmtArea(g.area)}</b><small>Chu vi ${fmtLen(g.per)} · điểm đầu X = ${nf(C.list[0].N, 3)}, Y = ${nf(C.list[0].E, 3)} · tra cứu tại tâm ranh</small></button>`; }
-    else if (C) h += `<div class="h">Tọa độ VN-2000</div><button data-k="c"><b>X = ${nf(C.N, 3)} · Y = ${nf(C.E, 3)}</b><small>${C.kind === 'WGS84' ? 'Đổi từ WGS84 ' + C.lat.toFixed(6) + ', ' + C.lng.toFixed(6) + ' · ' : ''}Đi tới điểm và tra cứu ô đất</small></button>`;
+    else if (C) h += `<div class="h">Tọa độ VN-2000</div><button data-k="c"><b>X = ${nf(C.N, 3)} · Y = ${nf(C.E, 3)}</b><small>${C.kind === 'WGS84' ? 'Đổi từ vĩ độ, kinh độ (Google Maps, GPS) ' + C.lat.toFixed(6) + ', ' + C.lng.toFixed(6) + ' · ' : ''}Đi tới điểm và tra cứu ô đất</small></button>`;
     if (items.lab.length) h += '<div class="h">Chữ trên bản vẽ</div>' + items.lab.map((x, i) => `<button data-k="l" data-i="${i}">${esc(x.T.t)}<small>${esc(x.L.name)}</small></button>`).join('');
     if (items.lu.length) h += '<div class="h">Loại đất (chỉ hiện loại này)</div>' + items.lu.map((x, i) => `<button data-k="u" data-i="${i}">${esc(x.x.lu)}<small>${esc(x.L.name)}</small></button>`).join('');
     if (online && online.length) h += '<div class="h">Địa chỉ</div>' + online.map((o, i) => `<button data-k="o" data-i="${i}">${esc(o.t)}<small>${esc(o.s)}</small></button>`).join('');
